@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="36" fill="#25d366"/>
+  <path d="M20 104l8-24a43 43 0 1 1 17 17z" fill="#fff"/>
+  <text x="64" y="76" text-anchor="middle" font-size="52" font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">🤖</text>
+</svg>

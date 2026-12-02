@@ -1,0 +1,468 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const QRCode = require('qrcode');
+const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
+const { TIME_ZONE, localDate, scheduledDate } = require('./scheduler');
+const { WEEKDAYS, DEFAULT_WEEKDAY_MESSAGES, messageForDate } = require('./messages');
+
+const ROOT = __dirname;
+const DATA_DIR = path.join(ROOT, 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+const LOG_FILE = path.join(DATA_DIR, 'connection.log');
+const DEFAULT_MESSAGE = 'Bom dia! Espero que estejam bem. Gostaria de saber se desejam fazer algum pedido hoje. Fico à disposição para ajudar.';
+const PORT = Number(process.env.PORT || 3000);
+const INITIALIZATION_ATTEMPTS = 3;
+const INITIALIZATION_RETRY_MS = 5000;
+const NEW_LOGIN_WAIT_MS = 30 * 60 * 1000;
+const PINNED_WEB_VERSION = '2.3000.1055852612';
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function logEvent(event, error) {
+  const detail = error ? `: ${error.stack || error.message || String(error)}` : '';
+  fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} ${event}${detail}\n`);
+}
+
+process.on('uncaughtException', error => { logEvent('uncaughtException', error); process.exit(1); });
+process.on('unhandledRejection', error => { logEvent('unhandledRejection', error); process.exit(1); });
+
+function readJson(file, fallback) {
+  if (!fs.existsSync(file)) return fallback;
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function writeJson(file, value) {
+  const tempFile = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(value, null, 2), { mode: 0o600 });
+  fs.renameSync(tempFile, file);
+}
+
+let settings = readJson(SETTINGS_FILE, {
+  message: DEFAULT_MESSAGE,
+  weekdayMessages: DEFAULT_WEEKDAY_MESSAGES,
+  selectedGroupIds: [],
+  enabled: false
+});
+if (!settings.weekdayMessages) {
+  settings.weekdayMessages = { ...DEFAULT_WEEKDAY_MESSAGES };
+  writeJson(SETTINGS_FILE, settings);
+}
+// O painel agora envia somente sob comando explícito do usuário.
+if (settings.enabled) {
+  settings.enabled = false;
+  writeJson(SETTINGS_FILE, settings);
+}
+let history = readJson(HISTORY_FILE, []);
+if (!Array.isArray(history)) throw new Error('Histórico inválido em data/history.json');
+
+let connection = 'connecting';
+let phase = 'starting';
+let qrDataUrl = null;
+let connectionError = null;
+let groups = [];
+let sending = false;
+let testSending = false;
+let readyInProgress = false;
+
+// Por padrão, deixa o Puppeteer usar o Chromium compatível que ele próprio
+// instalou. O Chrome do sistema pode ser atualizado independentemente e
+// passar a encerrar o processo inicial durante a abertura, fazendo o
+// Puppeteer perder o controle do navegador. CHROME_PATH continua disponível
+// como substituição explícita, caso seja necessário no futuro.
+const browserPath = process.env.CHROME_PATH;
+
+const client = new Client({
+  authStrategy: new LocalAuth({ dataPath: path.join(ROOT, '.wwebjs_auth') }),
+  authTimeoutMs: 10 * 60 * 1000,
+  // A página de login mais recente do WhatsApp não expõe os módulos internos
+  // necessários ao whatsapp-web.js. Esta é a última versão já armazenada
+  // localmente que autenticou e ficou pronta com sucesso neste computador.
+  webVersion: PINNED_WEB_VERSION,
+  webVersionCache: {
+    type: 'local',
+    path: path.join(ROOT, '.wwebjs_cache'),
+    strict: true
+  },
+  puppeteer: {
+    headless: true,
+    ...(browserPath ? { executablePath: browserPath } : {})
+  }
+});
+
+async function refreshGroups() {
+  if (connection !== 'ready') throw new Error('Conecte o WhatsApp para carregar os grupos.');
+  // getChats() da versão atual falha ao serializar alguns IDs do WhatsApp Web.
+  // Ler só os campos necessários evita serializar mensagens e metadados antigos.
+  const chats = await client.pupPage.evaluate(() => {
+    const models = window.require('WAWebCollections').Chat.getModelsArray();
+    return models.map(chat => {
+      const wid = chat.id;
+      const id = wid?._serialized || wid?.id ||
+        (wid?.user && wid?.server ? `${wid.user}@${wid.server}` : String(wid));
+      return {
+        id,
+        name: chat.formattedTitle || chat.name || 'Grupo sem nome',
+        isGroup: Boolean(chat.groupMetadata) || wid?.isGroup?.() === true,
+        isReadOnly: Boolean(chat.groupMetadata?.announce)
+      };
+    });
+  });
+  groups = chats
+    .filter(chat => chat.isGroup && !chat.isReadOnly && typeof chat.id === 'string' && chat.id.endsWith('@g.us'))
+    .map(chat => ({ id: chat.id, name: chat.name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return groups;
+}
+
+function saveHistory(entry) {
+  const index = entry.kind === 'test' ? -1 : history.findIndex(item => (item.kind || 'scheduled') === (entry.kind || 'scheduled') && item.date === entry.date && item.groupId === entry.groupId);
+  if (index >= 0) history[index] = entry;
+  else history.unshift(entry);
+  history = history.slice(0, 500);
+  writeJson(HISTORY_FILE, history);
+}
+
+async function runScheduledSend(now = new Date()) {
+  if (sending || connection !== 'ready' || !settings.enabled) return;
+  const date = scheduledDate(now);
+  if (!date) return;
+
+  sending = true;
+  try {
+    const { selectedGroupIds } = settings;
+    const message = messageForDate(date, settings.weekdayMessages);
+    for (const groupId of selectedGroupIds) {
+      if (history.some(item => item.kind !== 'test' && item.date === date && item.groupId === groupId)) continue;
+      const groupName = groups.find(group => group.id === groupId)?.name || groupId;
+      const entry = { date, groupId, groupName, status: 'iniciando', at: new Date().toISOString() };
+      // Persiste antes do envio: após uma queda, não haverá repetição automática incerta.
+      saveHistory(entry);
+      try {
+        if (!groups.some(group => group.id === groupId)) throw new Error('Grupo indisponível para envio.');
+        await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+        entry.status = 'enviado';
+      } catch (error) {
+        entry.status = 'falhou';
+        entry.error = error.message;
+      }
+      entry.at = new Date().toISOString();
+      saveHistory(entry);
+    }
+  } finally {
+    sending = false;
+  }
+}
+
+async function runManualSend() {
+  if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado.');
+  if (sending || testSending) throw new Error('Já existe um envio em andamento.');
+  if (!settings.selectedGroupIds.length) throw new Error('Nenhum grupo foi selecionado.');
+  const date = localDate(new Date());
+  const message = messageForDate(date, settings.weekdayMessages);
+  const { selectedGroupIds } = settings;
+  sending = true;
+  const result = { sent: 0, failed: 0, skipped: 0 };
+  try {
+    for (const groupId of selectedGroupIds) {
+      if (history.some(item => item.kind === 'manual' && item.date === date && item.groupId === groupId)) {
+        result.skipped++;
+        continue;
+      }
+      const groupName = groups.find(group => group.id === groupId)?.name || groupId;
+      const entry = { kind: 'manual', date, groupId, groupName, status: 'iniciando', at: new Date().toISOString() };
+      // Marca antes do envio para evitar repetir uma mensagem após uma interrupção.
+      saveHistory(entry);
+      try {
+        if (!groups.some(group => group.id === groupId)) throw new Error('Grupo indisponível para envio.');
+        await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+        entry.status = 'enviado';
+        result.sent++;
+      } catch (error) {
+        entry.status = 'falhou';
+        entry.error = error.message;
+        result.failed++;
+      }
+      entry.at = new Date().toISOString();
+      saveHistory(entry);
+    }
+  } finally {
+    sending = false;
+  }
+  return result;
+}
+
+client.on('qr', async qr => {
+  logEvent('qr');
+  connection = 'qr';
+  phase = 'waiting-for-qr';
+  connectionError = null;
+  try { qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, width: 320 }); }
+  catch (error) { connectionError = error.message; }
+});
+client.on('authenticated', () => { logEvent('authenticated'); connection = 'connecting'; phase = 'authenticated'; qrDataUrl = null; });
+async function markReady(source) {
+  if (connection === 'ready' || readyInProgress) return;
+  readyInProgress = true;
+  logEvent(source);
+  connection = 'ready';
+  phase = 'ready';
+  qrDataUrl = null;
+  connectionError = null;
+  try { await refreshGroups(); }
+  catch (error) { logEvent('refreshGroups failed', error); connectionError = `Falha ao carregar grupos: ${error.message}`; }
+  readyInProgress = false;
+}
+client.on('ready', () => { markReady('ready event').catch(error => { logEvent('markReady failed', error); readyInProgress = false; }); });
+client.on('auth_failure', message => { logEvent('auth_failure', message); connection = 'error'; phase = 'auth-failure'; connectionError = message; });
+client.on('disconnected', reason => { logEvent('disconnected', reason); connection = 'disconnected'; phase = 'disconnected'; connectionError = String(reason); groups = []; });
+
+async function captureNewLoginQr() {
+  if (!client.pupPage || !['connecting', 'qr'].includes(connection)) return;
+  try {
+    const dataUrl = await client.pupPage.evaluate(() => {
+      const canvas = document.querySelector('canvas[aria-label*="QR code" i]');
+      return canvas?.toDataURL('image/png') || null;
+    });
+    if (!dataUrl) return;
+    if (connection !== 'qr') logEvent('qr from new login page');
+    connection = 'qr';
+    phase = 'waiting-for-qr';
+    connectionError = null;
+    qrDataUrl = dataUrl;
+  } catch (error) {
+    // A navegação durante o pareamento pode destruir o contexto entre leituras.
+    if (!/context|frame|target/i.test(error.message)) logEvent('new login qr capture failed', error);
+  }
+}
+
+function wait(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function continueAfterLoginPageRefresh(firstError) {
+  const deadline = Date.now() + NEW_LOGIN_WAIT_MS;
+  let error = firstError;
+  while (Date.now() < deadline) {
+    const browserConnected = client.pupBrowser?.isConnected?.();
+    const navigationError = /Waiting failed|context|frame|target|navigation/i.test(error.message);
+    if (!browserConnected || !client.pupPage || !navigationError) throw error;
+
+    logEvent('login page refreshed while waiting for qr', error);
+    await wait(1500);
+    try {
+      await client.inject();
+      return;
+    } catch (nextError) {
+      error = nextError;
+    }
+  }
+  throw new Error('Tempo para conectar o WhatsApp esgotado. Atualize o QR Code e tente novamente.');
+}
+
+async function initializeClient() {
+  for (let attempt = 1; attempt <= INITIALIZATION_ATTEMPTS; attempt++) {
+    connection = 'connecting';
+    phase = attempt === 1 ? 'starting' : 'retrying';
+    connectionError = null;
+    try {
+      await client.initialize();
+      return;
+    } catch (error) {
+      try {
+        await continueAfterLoginPageRefresh(error);
+        return;
+      } catch (recoveryError) {
+        error = recoveryError;
+      }
+      logEvent(`initialize failed (${attempt}/${INITIALIZATION_ATTEMPTS})`, error);
+      try { await client.destroy(); }
+      catch (destroyError) { logEvent('cleanup after initialize failed', destroyError); }
+
+      if (attempt === INITIALIZATION_ATTEMPTS) {
+        connection = 'error';
+        phase = 'initialize-failed';
+        connectionError = error.message;
+        return;
+      }
+      connectionError = `Falha temporária ao iniciar. Nova tentativa ${attempt + 1}/${INITIALIZATION_ATTEMPTS} em andamento.`;
+      await wait(INITIALIZATION_RETRY_MS);
+    }
+  }
+}
+
+function json(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function bodyJson(req) {
+  let text = '';
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 22_000_000) throw new Error('Os arquivos excedem o limite de 16 MB por envio.');
+  }
+  return JSON.parse(text);
+}
+
+const staticFiles = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/compose.css': ['compose.css', 'text/css; charset=utf-8'],
+  '/test.css': ['test.css', 'text/css; charset=utf-8'],
+  '/weekdays.css': ['weekdays.css', 'text/css; charset=utf-8']
+};
+
+const server = http.createServer(async (req, res) => {
+  const pathname = new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname;
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://127.0.0.1:${PORT}` && origin !== `http://localhost:${PORT}`) {
+    return json(res, 403, { error: 'Origem não permitida.' });
+  }
+  try {
+    if (req.method === 'GET' && pathname === '/api/state') {
+      return json(res, 200, { connection, connectionError, qrDataUrl, groups, settings, history: history.slice(0, 30), timeZone: TIME_ZONE });
+    }
+    if (req.method === 'GET' && pathname === '/api/diagnostics') {
+      const page = client.pupPage;
+      let browser = null;
+      if (page) {
+        try {
+          browser = await page.evaluate(() => ({
+            readyState: document.readyState,
+            hasWWebJS: Boolean(window.WWebJS),
+            hasWhatsAppCollections: Boolean(window.require?.('WAWebCollections')),
+            socketState: window.require?.('WAWebSocketModel')?.Socket?.state,
+            hasSynced: window.require?.('WAWebSocketModel')?.Socket?.hasSynced,
+            bodyLength: document.body?.innerText?.length || 0
+          }));
+        } catch (error) { browser = { error: error.message }; }
+      }
+      return json(res, 200, { connection, phase, pagePresent: Boolean(page), browser });
+    }
+    if (req.method === 'POST' && pathname === '/api/groups/refresh') {
+      return json(res, 200, { groups: await refreshGroups() });
+    }
+    if (req.method === 'POST' && pathname === '/api/send') {
+      if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado.');
+      if (sending || testSending) throw new Error('Já existe um envio em andamento.');
+      const input = await bodyJson(req);
+      const message = String(input.message || '').trim();
+      const attachments = Array.isArray(input.attachments) ? input.attachments : [];
+      const groupIds = input.groupIds;
+      if (!message && !attachments.length) throw new Error('Escreva uma mensagem ou anexe ao menos um arquivo.');
+      if (!Array.isArray(groupIds) || !groupIds.length) throw new Error('Selecione pelo menos um grupo.');
+      if (new Set(groupIds).size !== groupIds.length || groupIds.some(id => !groups.some(group => group.id === id))) throw new Error('Atualize os grupos e selecione grupos válidos.');
+      if (message.length > 4000) throw new Error('A mensagem deve ter no máximo 4.000 caracteres.');
+      const totalBytes = attachments.reduce((sum, item) => sum + Math.ceil(String(item.data || '').length * 3 / 4), 0);
+      if (attachments.length > 10 || totalBytes > 16 * 1024 * 1024) throw new Error('Anexe até 10 arquivos, com no máximo 16 MB no total.');
+      const media = attachments.map(item => {
+        if (!/^[\w.+-]+\/[\w.+-]+$/.test(item.mimetype || '') || !item.filename || item.filename.length > 180 || /[\\/\0]/.test(item.filename)) throw new Error('Arquivo inválido.');
+        return new MessageMedia(item.mimetype, item.data, item.filename);
+      });
+      sending = true;
+      const result = { sent: 0, failed: 0 };
+      try {
+        for (const groupId of groupIds) {
+          const group = groups.find(item => item.id === groupId);
+          const entry = { kind: 'manual', date: localDate(new Date()), groupId, groupName: group.name, status: 'iniciando', at: new Date().toISOString(), message: message.slice(0, 300), files: attachments.map(file => file.filename) };
+          saveHistory(entry);
+          try {
+            if (media.length) {
+              for (let i = 0; i < media.length; i++) await client.sendMessage(groupId, media[i], { caption: i === 0 ? message : '', waitUntilMsgSent: true, sendSeen: false });
+              if (message && !media.length) await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+            } else await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+            entry.status = 'enviado'; result.sent++;
+          } catch (error) { entry.status = 'falhou'; entry.error = error.message; result.failed++; }
+          entry.at = new Date().toISOString(); saveHistory(entry);
+        }
+      } finally { sending = false; }
+      return json(res, 200, result);
+    }
+    if (req.method === 'PUT' && pathname === '/api/settings') {
+      const input = await bodyJson(req);
+      const weekdayMessages = {};
+      for (const day of WEEKDAYS) {
+        const message = String(input.weekdayMessages?.[day] || '').trim();
+        if (!message || message.length > 1000) throw new Error(`A mensagem de ${day} deve ter de 1 a 1000 caracteres.`);
+        weekdayMessages[day] = message;
+      }
+      const selectedGroupIds = input.selectedGroupIds;
+      if (!Array.isArray(selectedGroupIds) || selectedGroupIds.some(id => typeof id !== 'string')) throw new Error('Selecione grupos válidos.');
+      if (new Set(selectedGroupIds).size !== selectedGroupIds.length) throw new Error('Há grupos repetidos.');
+      const allowed = new Set([...groups.map(group => group.id), ...settings.selectedGroupIds]);
+      if (selectedGroupIds.some(id => !allowed.has(id))) throw new Error('Atualize a lista de grupos e selecione novamente.');
+      if (input.enabled && selectedGroupIds.length === 0) throw new Error('Selecione ao menos um grupo antes de ativar.');
+      if (typeof input.enabled !== 'boolean') throw new Error('Estado do agendamento inválido.');
+      settings = { ...settings, weekdayMessages, selectedGroupIds, enabled: input.enabled };
+      writeJson(SETTINGS_FILE, settings);
+      return json(res, 200, { settings });
+    }
+    if (req.method === 'POST' && pathname === '/api/test-send') {
+      if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado para enviar um teste.');
+      if (testSending || sending) throw new Error('Já existe um envio em andamento. Aguarde um momento.');
+      testSending = true;
+      try {
+        const { groupId, weekday } = await bodyJson(req);
+        const group = groups.find(item => item.id === groupId);
+        if (!group || !settings.selectedGroupIds.includes(groupId)) throw new Error('Escolha um dos grupos salvos no agendamento.');
+        if (!WEEKDAYS.includes(weekday)) throw new Error('Escolha um dia útil para o teste.');
+        const recentTest = history.some(item => item.kind === 'test' && item.groupId === groupId && item.status === 'enviado' && Date.now() - Date.parse(item.at) < 5 * 60 * 1000);
+        if (recentTest) throw new Error('Um teste já foi enviado a este grupo nos últimos 5 minutos.');
+        const message = `[TESTE DO BOT — não é o envio agendado]\n\n${settings.weekdayMessages[weekday]}`;
+        try {
+          await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+          const entry = { kind: 'test', date: new Date().toISOString().slice(0, 10), groupId, groupName: group.name, status: 'enviado', at: new Date().toISOString() };
+          saveHistory(entry);
+          return json(res, 200, { status: 'enviado', groupName: group.name });
+        } catch (error) {
+          const entry = { kind: 'test', date: new Date().toISOString().slice(0, 10), groupId, groupName: group.name, status: 'falhou', at: new Date().toISOString(), error: error.message };
+          saveHistory(entry);
+          throw error;
+        }
+      } finally {
+        testSending = false;
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/send-now') {
+      const input = await bodyJson(req);
+      if (input.confirm !== 'SEND_TODAY') throw new Error('Confirmação inválida.');
+      const result = await runManualSend();
+      logEvent(`manual send: ${result.sent} sent, ${result.failed} failed, ${result.skipped} skipped`);
+      return json(res, 200, result);
+    }
+    if (req.method === 'GET' && staticFiles[pathname]) {
+      const [file, type] = staticFiles[pathname];
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      return fs.createReadStream(path.join(ROOT, 'public', file)).pipe(res);
+    }
+    return json(res, 404, { error: 'Página não encontrada.' });
+  } catch (error) {
+    return json(res, 400, { error: error.message });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Painel: http://127.0.0.1:${PORT}`);
+  logEvent('starting');
+  initializeClient().catch(error => {
+    logEvent('unexpected initialization failure', error);
+    connection = 'error';
+    phase = 'initialize-failed';
+    connectionError = error.message;
+  });
+  setInterval(() => captureNewLoginQr(), 2000);
+  setInterval(async () => {
+    if (connection !== 'connecting' || phase !== 'authenticated' || !client.pupPage) return;
+    try {
+      const connected = await client.pupPage.evaluate(() => {
+        const socket = window.require?.('WAWebSocketModel')?.Socket;
+        return Boolean(window.WWebJS && socket?.state === 'CONNECTED' && socket?.hasSynced);
+      });
+      if (connected) await markReady('ready after sync');
+    } catch (error) { logEvent('sync check failed', error); }
+  }, 10000);
+});

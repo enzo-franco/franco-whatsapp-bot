@@ -1,0 +1,11 @@
+node_modules/
+.pnpm-store/
+data/
+.wwebjs_auth/
+.wwebjs_cache/
+.env
+*.log
+/*.pdf
+/tmp/
+/Franco WhatsApp Bot - para compartilhar/
+/Franco WhatsApp Bot - instalador.zip
