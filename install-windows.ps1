@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$project = (Resolve-Path -LiteralPath $PSScriptRoot).Path
+$sourceProject = (Resolve-Path -LiteralPath $PSScriptRoot).Path
+$project = Join-Path $env:LOCALAPPDATA 'Programs\Franco WhatsApp Bot'
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
 if (-not $node) {
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
@@ -12,6 +13,13 @@ if (-not $node) {
     if (-not $node) { throw 'Node.js was installed. Close and reopen PowerShell, then run install-windows.ps1 again.' }
 }
 $npm = Join-Path (Split-Path $node.Source) 'npm.cmd'
+New-Item -ItemType Directory -Path $project -Force | Out-Null
+$excluded = @('node_modules','data','.wwebjs_auth','.wwebjs_cache','.git','.bot-version','.env')
+if ($sourceProject.TrimEnd('\') -ine $project.TrimEnd('\')) {
+    Get-ChildItem -LiteralPath $sourceProject -Force |
+        Where-Object { $excluded -notcontains $_.Name } |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $project -Recurse -Force }
+}
 Write-Host 'Installing bot dependencies...'
 Push-Location $project
 try { & $npm install; if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' } }
@@ -21,8 +29,9 @@ $shortcutPath = Join-Path $desktop 'Franco WhatsApp Bot.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $project 'start-bot.ps1') + '"'
+$shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $project 'launch-bot.ps1') + '"'
 $shortcut.WorkingDirectory = $project
 $shortcut.Description = 'Start Franco WhatsApp Bot and open its dashboard.'
+$shortcut.IconLocation = (Join-Path $project 'public\bot.ico') + ',0'
 $shortcut.Save()
 Write-Host 'Installation complete. Use the Franco WhatsApp Bot shortcut on your desktop.'

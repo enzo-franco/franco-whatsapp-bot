@@ -19,7 +19,7 @@ try {
         $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
         if (-not $source) { throw 'The downloaded update did not contain the project folder.' }
 
-        $files = @('.gitignore','README.md','install-windows.ps1','messages.js','messages.test.js','package.json','package-lock.json','register-task.ps1','run-hidden.vbs','scheduler.js','scheduler.test.js','server.js','start-bot.ps1','update-bot.ps1')
+        $files = @('.gitignore','README.md','install-windows.ps1','launch-bot.ps1','messages.js','messages.test.js','package.json','package-lock.json','register-task.ps1','run-hidden.vbs','scheduler.js','scheduler.test.js','server.js','start-bot.ps1','update-bot.ps1')
         $dependenciesChanged = $false
         foreach ($name in $files) {
             $from = Join-Path $source.FullName $name
