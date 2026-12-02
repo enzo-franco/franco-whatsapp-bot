@@ -10,6 +10,6 @@ if (-not $running) {
     Start-Process -FilePath $node.Source -ArgumentList 'server.js' -WorkingDirectory $project -WindowStyle Hidden
 }
 for ($i = 0; $i -lt 30; $i++) {
-    try { Invoke-WebRequest -Uri 'http://127.0.0.1:3000/api/state' -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Seconds 1 }
+    try { Invoke-WebRequest -Uri 'http://127.0.0.1:3000/api/state' -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Seconds 1 }
 }
 Start-Process 'http://127.0.0.1:3000'

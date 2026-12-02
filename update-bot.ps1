@@ -14,7 +14,7 @@ try {
     $extract = Join-Path $temp 'source'
     New-Item -ItemType Directory -Path $extract -Force | Out-Null
     try {
-        Invoke-WebRequest -Uri 'https://github.com/enzo-franco/franco-whatsapp-bot/archive/refs/heads/main.zip' -OutFile $zip -TimeoutSec 60
+        Invoke-WebRequest -Uri 'https://github.com/enzo-franco/franco-whatsapp-bot/archive/refs/heads/main.zip' -UseBasicParsing -OutFile $zip -TimeoutSec 60
         Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
         $source = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
         if (-not $source) { throw 'The downloaded update did not contain the project folder.' }
