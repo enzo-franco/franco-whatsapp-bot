@@ -83,7 +83,9 @@ const client = new Client({
   webVersionCache: {
     type: 'local',
     path: path.join(ROOT, '.wwebjs_cache'),
-    strict: true
+    // A clean installation does not have the local HTML snapshot yet.
+    // Let whatsapp-web.js use the live WhatsApp Web page and cache it locally.
+    strict: false
   },
   puppeteer: {
     headless: true,
