@@ -5,6 +5,7 @@ data/
 .wwebjs_cache/
 .env
 *.log
+/.bot-version
 /*.pdf
 /tmp/
 /Franco WhatsApp Bot - para compartilhar/

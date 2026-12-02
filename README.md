@@ -11,6 +11,7 @@ A local Windows dashboard for composing WhatsApp messages, attaching files, choo
 - Review the result for each group in the send history.
 - Send only when the user clicks the send button; scheduled sending is disabled.
 - Windows installer script creates a desktop shortcut.
+- The desktop shortcut checks the public GitHub repository for updates before starting. If the computer is offline, it starts the installed version.
 
 ## Run locally
 
@@ -26,6 +27,8 @@ Open `http://127.0.0.1:3000`. To install dependencies and create a desktop short
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 ```
+
+After the initial installation, each launch through the desktop shortcut checks GitHub and downloads a newer version when available. Close and reopen the bot to apply updates. Starting `node server.js` manually does not run the updater.
 
 Each computer must connect its own WhatsApp account. Session data, settings, selected groups, and history are stored locally in `data/` and `.wwebjs_auth/`; these folders are excluded from Git. Do not copy another person's session folder.
 
@@ -52,6 +55,7 @@ Painel local para escrever mensagens do WhatsApp, anexar arquivos, escolher grup
 - Consultar o resultado do envio para cada grupo no histórico.
 - Enviar somente quando a pessoa clicar no botão; os envios automáticos estão desativados.
 - Instalador para Windows que cria um atalho na Área de Trabalho.
+- O atalho consulta o repositório público no GitHub antes de iniciar. Sem internet, abre a versão já instalada.
 
 ## Executar localmente
 
@@ -67,6 +71,8 @@ Abra `http://127.0.0.1:3000`. Para instalar as dependências e criar um atalho n
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 ```
+
+Depois da instalação inicial, cada abertura pelo atalho verifica o GitHub e baixa uma versão nova quando disponível. Feche e abra o bot novamente para aplicar as atualizações. Iniciar `node server.js` manualmente não executa o atualizador.
 
 Cada computador deve conectar sua própria conta do WhatsApp. Dados de sessão, configurações, grupos escolhidos e histórico ficam localmente em `data/` e `.wwebjs_auth/`; essas pastas são excluídas do Git. Não copie a pasta de sessão de outra pessoa.
 
