@@ -64,6 +64,7 @@ let connectionError = null;
 let groups = [];
 let sending = false;
 let testSending = false;
+let disconnecting = false;
 let readyInProgress = false;
 
 // Por padrão, deixa o Puppeteer usar o Chromium compatível que ele próprio
@@ -344,6 +345,23 @@ const server = http.createServer(async (req, res) => {
         } catch (error) { browser = { error: error.message }; }
       }
       return json(res, 200, { connection, phase, pagePresent: Boolean(page), browser });
+    }
+    if (req.method === 'POST' && pathname === '/api/whatsapp/disconnect') {
+      if (sending || testSending || disconnecting) throw new Error('Aguarde o envio atual terminar antes de desconectar.');
+      if (connection !== 'ready') throw new Error('O WhatsApp não está conectado.');
+      disconnecting = true;
+      connection = 'connecting';
+      phase = 'manual-disconnect';
+      connectionError = null;
+      qrDataUrl = null;
+      groups = [];
+      try {
+        await client.logout();
+        await initializeClient();
+        return json(res, 200, { connection, phase });
+      } finally {
+        disconnecting = false;
+      }
     }
     if (req.method === 'POST' && pathname === '/api/groups/refresh') {
       return json(res, 200, { groups: await refreshGroups() });

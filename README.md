@@ -9,7 +9,7 @@ A local Windows dashboard for composing WhatsApp messages, attaching files, choo
 3. If Node.js LTS is missing, the installer attempts to install it with Windows Package Manager (`winget`). Keep an internet connection during installation.
 4. The installer copies the app to `%LOCALAPPDATA%\Programs\Franco WhatsApp Bot`, installs its dependencies, and creates a **Franco WhatsApp Bot** shortcut on the Desktop with the bot icon.
 5. Double-click the Desktop shortcut. The first time, scan the QR code using the WhatsApp account that belongs to the groups you want to use.
-6. Refresh the groups, select the intended groups, compose a message or select a suggestion, and click Send when you are ready.
+6. Refresh the groups, select the intended groups, compose a message or select a suggestion, and click Send when you are ready. Use **Clear selection** to uncheck all selected groups at once.
 
 Keep the computer online on first launch so the app can load and cache WhatsApp Web. If the connection status still shows an error after an update, close the bot and reopen it from the Desktop shortcut.
 
@@ -21,7 +21,9 @@ When online, the Desktop shortcut checks GitHub for updates before starting. Clo
 
 - Connect a WhatsApp account by scanning its QR code.
 - Refresh and select the groups that should receive a message.
-- Write a custom message or choose one of ten Portuguese suggestions.
+- Clear all selected groups with one click.
+- Disconnect WhatsApp from the panel and scan a fresh QR code to reconnect.
+- Write a custom message or choose one of ten Portuguese suggestions. When the interface is in English, it shows English translations for understanding, while the inserted ready-made message remains in Portuguese.
 - Paste or drag files into the attachment area, or choose them from the computer. Up to 10 files and 16 MB per send.
 - Review the result for each group in the send history.
 - Send only when the user clicks the send button; scheduled sending is disabled.
@@ -53,7 +55,7 @@ Painel local para escrever mensagens do WhatsApp, anexar arquivos, escolher grup
 3. Se o Node.js LTS não estiver instalado, o instalador tentará instalá-lo pelo Gerenciador de Pacotes do Windows (`winget`). Mantenha a internet conectada durante a instalação.
 4. O instalador copia o bot para `%LOCALAPPDATA%\Programs\Franco WhatsApp Bot`, instala as dependências e cria na Área de Trabalho o atalho **Franco WhatsApp Bot** com o ícone do site.
 5. Dê dois cliques no atalho. No primeiro uso, escaneie o QR Code com a conta do WhatsApp que pertence aos grupos que serão usados.
-6. Atualize a lista de grupos, selecione os grupos desejados, escreva uma mensagem ou escolha uma sugestão e clique em Enviar quando estiver pronta.
+6. Atualize a lista de grupos, selecione os grupos desejados, escreva uma mensagem ou escolha uma sugestão e clique em Enviar quando estiver pronta. Use **Limpar seleção** para desmarcar todos os grupos de uma vez.
 
 Mantenha o computador conectado à internet na primeira abertura para o bot carregar e armazenar o WhatsApp Web. Se o status de conexão continuar com erro depois de uma atualização, feche o bot e abra novamente pelo atalho da Área de Trabalho.
 
@@ -65,6 +67,8 @@ Quando houver internet, o atalho verifica se há atualizações no GitHub antes 
 
 - Conectar uma conta do WhatsApp escaneando o QR Code.
 - Atualizar e selecionar os grupos que receberão a mensagem.
+- Limpar de uma vez a seleção atual de grupos.
+- Desconectar o WhatsApp pelo painel e ler um novo QR Code para conectar novamente.
 - Escrever uma mensagem ou escolher entre dez sugestões em português.
 - Colar ou arrastar arquivos para a área de anexos, ou selecioná-los no computador. Até 10 arquivos e 16 MB por envio.
 - Consultar o resultado do envio para cada grupo no histórico.
