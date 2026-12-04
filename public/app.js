@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const el = { pill:$('connection-pill'), connection:$('connection-content'), disconnect:$('disconnect-whatsapp'), notice:$('notice'), groups:$('group-list'), filters:$('group-filters'), count:$('group-count'), refresh:$('refresh-groups'), clearGroups:$('clear-groups'), search:$('group-search'), theme:$('theme-toggle'), message:$('message'), countMessage:$('message-count'), templates:$('template-select'), useTemplate:$('use-template'), templateTranslation:$('template-translation'), files:$('files'), fileList:$('file-list'), send:$('send'), sendStatus:$('send-status'), preview:$('preview-text'), previewFiles:$('preview-files'), history:$('history-list') };
+const el = { pill:$('connection-pill'), connection:$('connection-content'), disconnect:$('disconnect-whatsapp'), notice:$('notice'), groups:$('group-list'), filters:$('group-filters'), filterHint:$('group-select-hint'), count:$('group-count'), refresh:$('refresh-groups'), clearGroups:$('clear-groups'), search:$('group-search'), theme:$('theme-toggle'), message:$('message'), countMessage:$('message-count'), templates:$('template-select'), useTemplate:$('use-template'), templateTranslation:$('template-translation'), files:$('files'), fileList:$('file-list'), send:$('send'), sendStatus:$('send-status'), preview:$('preview-text'), previewFiles:$('preview-files'), history:$('history-list') };
 const templates = [
   'Bom dia! Espero que esteja bem.\n\nO senhor gostaria de fazer algum pedido para hoje?\n\nSe precisar, estou à disposição.',
   'Bom dia, tudo bem?\n\nGostaria de saber se o senhor precisa de algum produto hoje.\n\nFico à disposição para ajudar.',
@@ -30,6 +30,7 @@ let theme=localStorage.getItem('chatbot-theme')==='dark'?'dark':'light';
 function applyTheme(){document.documentElement.dataset.theme=theme;const label=language==='en'?(theme==='dark'?'Switch to light mode':'Switch to dark mode'):(theme==='dark'?'Ativar modo claro':'Ativar modo escuro');el.theme.setAttribute('aria-label',label);el.theme.title=label;el.theme.setAttribute('aria-pressed',String(theme==='dark'))}
 function groupCategory(name){const upper=name.toUpperCase();return upper.includes('AK4')?'ak4':upper.includes('AK')?'ak':'other'}
 function groupCategoryLabel(category){return language==='en'?({ak4:'AK4',ak:'Other AK',other:'Others'})[category]:({ak4:'AK4',ak:'Outros AK',other:'Outros'})[category]}
+function groupsInCategory(category){return category==='all'?groups:groups.filter(g=>groupCategory(g.name)===category)}
 const englishText={
  '#brand-title':'Franco WhatsApp Bot','.intro-detail':'WhatsApp · manual sending','.intro h1':'One message.<br>The right groups.','.intro-copy':'Write your message, attach files, and send when you are ready. You choose who receives it.','.intro-note strong':'Send on your terms.','.intro-note span':'Nothing is sent until you click send.','.connection-panel h2':'Connect WhatsApp','.connection-panel .section-heading p':'Use the number that belongs to the groups you select.','#disconnect-whatsapp':'Disconnect WhatsApp','.controls .panel:nth-child(2) h2':'Choose groups','.controls .panel:nth-child(2) .section-heading p':'Your message will only go to checked groups.','#group-search':'Search groups','#refresh-groups':'Refresh groups','#clear-groups':'Clear selection','.compose-panel h2':'Compose a message','.compose-panel .section-heading p':'Write a message or choose a suggestion. Review it before sending.','label[for="message"]':'Message','#message':'Write your message here…','#use-template':'Use suggestion','.catalog-label[for="file-drop"]':'Files','#file-drop strong':'Click here to paste a PDF','#file-drop span':'Press Ctrl+V or drop the file here','#choose-files':'＋ Choose files','.file-hint':'Up to 10 files, 16 MB total.','#send':'Send to selected groups','.preview-top span':'Preview','#preview-day':'Preview','#preview-text':'Your message will appear here.','.preview-bottom':'Preview of your message and attachments','.history-panel h2':'Send history','footer':'Franco WhatsApp Bot · Running on this computer'
 };
@@ -40,6 +41,8 @@ function renderGroups(){
   const scrollTop=el.groups.scrollTop;
   el.groups.replaceChildren();
   const q=el.search.value.trim().toLocaleLowerCase('pt-BR');
+  el.filterHint.hidden=!q;
+  el.filterHint.textContent=language==='en'?'The checkboxes select the entire category, even while searching.':'As caixas selecionam a categoria inteira, mesmo com uma busca ativa.';
   const matching=groups.filter(g=>g.name.toLocaleLowerCase('pt-BR').includes(q));
   const counts={all:groups.length,ak4:0,ak:0,other:0};
   for(const g of groups)counts[groupCategory(g.name)]++;
@@ -50,7 +53,19 @@ function renderGroups(){
     button.classList.toggle('is-active',category===groupFilter);
     button.setAttribute('aria-pressed',String(category===groupFilter));
   }
-  el.filters.setAttribute('aria-label',language==='en'?'Filter groups':'Filtrar grupos');
+  for(const input of el.filters.querySelectorAll('[data-select-category]')){
+    const category=input.dataset.selectCategory;
+    const members=groupsInCategory(category);
+    const selectedCount=members.filter(g=>selected.has(g.id)).length;
+    input.checked=members.length>0&&selectedCount===members.length;
+    input.indeterminate=selectedCount>0&&selectedCount<members.length;
+    input.disabled=!ready||!members.length;
+    const scope=category==='all'?(language==='en'?'all groups':'todos os grupos'):(language==='en'?`all groups in ${groupCategoryLabel(category)}`:`todos os grupos da categoria ${groupCategoryLabel(category)}`);
+    const action=language==='en'?(input.checked?'Deselect':'Select'):(input.checked?'Desmarcar':'Selecionar');
+    input.setAttribute('aria-label',`${action} ${scope}`);
+    input.title=language==='en'?`${action} ${scope}, including groups hidden by search`:`${action} ${scope}, inclusive os ocultos pela busca`;
+  }
+  el.filters.setAttribute('aria-label',language==='en'?'Filter or select groups':'Filtrar ou selecionar grupos');
   el.search.setAttribute('aria-label',language==='en'?'Search groups':'Buscar grupo');
   const categories=groupFilter==='all'?['ak4','ak','other']:[groupFilter];
   let shown=0;
@@ -92,4 +107,5 @@ el.send.addEventListener('click',async()=>{if(!selected.size)return;const files=
 $('language-toggle').addEventListener('click',()=>{language=language==='pt'?'en':'pt';localStorage.setItem('chatbot-language',language);if(language==='pt'){location.reload();return}applyLanguage();applyTheme()});if(language==='en')applyLanguage();refreshState();setInterval(refreshState,5000);
 el.theme.addEventListener('click',()=>{theme=theme==='light'?'dark':'light';localStorage.setItem('chatbot-theme',theme);applyTheme()});
 el.filters.addEventListener('click',event=>{const button=event.target.closest('[data-filter]');if(!button||!el.filters.contains(button))return;groupFilter=button.dataset.filter;el.groups.scrollTop=0;renderGroups()});
+el.filters.addEventListener('change',event=>{const input=event.target.closest('[data-select-category]');if(!input||!el.filters.contains(input))return;for(const group of groupsInCategory(input.dataset.selectCategory)){input.checked?selected.add(group.id):selected.delete(group.id)}renderGroups()});
 applyTheme();

@@ -15,6 +15,14 @@
 .sun-icon,[data-theme="dark"] .moon-icon{display:none}
 [data-theme="dark"] .sun-icon{display:block}
 .group-filters{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px;padding:0}
+.group-select-hint{margin:-3px 0 10px;color:var(--muted);font-size:12px;line-height:1.4}
+.group-select-hint[hidden]{display:none}
+.group-filter-item{display:inline-flex;align-items:center;gap:4px}
+.category-select{width:30px;height:30px;flex:none;display:grid;place-items:center;border:1px solid #c8dcda;border-radius:9px;background:#f2f8f5;cursor:pointer;transition:background .15s,border-color .15s}
+.category-select:hover,.category-select:has(input:checked),.category-select:has(input:indeterminate){border-color:var(--sea);background:#e2f3eb}
+.category-select input{width:16px;height:16px;margin:0;accent-color:var(--sea);cursor:pointer}
+.category-select input:focus-visible{outline:3px solid #80bcb1;outline-offset:3px}
+.category-select:has(input:disabled){opacity:.48;cursor:not-allowed}
 .group-filter{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid #c8dcda;border-radius:999px;background:#f2f8f5;color:var(--sea-dark);font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;transition:background .15s,border-color .15s}
 .group-filter:hover{border-color:var(--sea);background:#e5f2ec}
 .group-filter.is-active{border-color:var(--sea);background:var(--sea);color:#fff}
@@ -34,6 +42,8 @@
 [data-theme="dark"] .group-row:hover{background:#203a3d}
 [data-theme="dark"] .group-avatar{background:#294541;color:#c2efd2}
 [data-theme="dark"] .group-filter{background:#20373b;border-color:#3d5858;color:#d4e7e2}
+[data-theme="dark"] .category-select{background:#20373b;border-color:#3d5858}
+[data-theme="dark"] .category-select:hover,[data-theme="dark"] .category-select:has(input:checked),[data-theme="dark"] .category-select:has(input:indeterminate){background:#2a5046;border-color:#5bd9a5}
 [data-theme="dark"] .group-filter:hover{background:#2c4948;border-color:#75c9a5}
 [data-theme="dark"] .group-filter.is-active{background:#237c60;border-color:#40bd8c;color:#fff}
 [data-theme="dark"] .filter-count{background:#385653;color:#d9f5e8}
