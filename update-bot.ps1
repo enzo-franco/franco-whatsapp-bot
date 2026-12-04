@@ -44,6 +44,16 @@ try {
             }
         }
         Set-Content -LiteralPath $versionFile -Value $sha -NoNewline
+
+        # The launcher that called this updater may itself be an older copy.
+        # Stop the old server here so that launcher will start the freshly
+        # downloaded server code when it continues.
+        $listeners = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
+        $serverState = $null
+        try { $serverState = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/state' -TimeoutSec 3 } catch {}
+        if ($listeners -and $serverState -and $serverState.PSObject.Properties.Name -contains 'connection') {
+            $listeners.OwningProcess | Sort-Object -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+        }
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
     }
