@@ -98,24 +98,47 @@ const client = new Client({
 
 async function refreshGroups() {
   if (connection !== 'ready') throw new Error('Conecte o WhatsApp para carregar os grupos.');
-  // getChats() da versão atual falha ao serializar alguns IDs do WhatsApp Web.
-  // Ler só os campos necessários evita serializar mensagens e metadados antigos.
-  const chats = await client.pupPage.evaluate(() => {
-    const models = window.require('WAWebCollections').Chat.getModelsArray();
-    return models.map(chat => {
+  // Conversas de grupos abandonados podem continuar no histórico do WhatsApp Web.
+  // Confirme a participação atual antes de oferecer um grupo para envio.
+  const chats = await client.pupPage.evaluate(async () => {
+    const collections = window.require('WAWebCollections');
+    const metadataCollection = collections.GroupMetadata || collections.WAWebGroupMetadataCollection;
+    if (!metadataCollection?.update) throw new Error('Metadados dos grupos indisponíveis.');
+    const me = window.require('WAWebUserPrefsMeUser');
+    const serializeId = wid => typeof wid === 'string' ? wid :
+      wid?._serialized || wid?.$1 || (wid?.user && wid?.server ? `${wid.user}@${wid.server}` : null);
+    const ownIds = new Set([me.getMaybeMePnUser(), me.getMaybeMeLidUser()].map(serializeId).filter(Boolean));
+    if (!ownIds.size) throw new Error('Não foi possível identificar a conta conectada.');
+    const toPn = window.require('WAWebLidMigrationUtils').toPn;
+    const createWid = window.require('WAWebWidFactory').createWid;
+    const models = collections.Chat.getModelsArray();
+    const results = await Promise.all(models.map(async chat => {
       const wid = chat.id;
       const id = wid?._serialized || wid?.id ||
         (wid?.user && wid?.server ? `${wid.user}@${wid.server}` : String(wid));
+      if (typeof id !== 'string' || !id.endsWith('@g.us') || !chat.groupMetadata) return null;
+      try { await metadataCollection.update(createWid(id)); }
+      catch { return null; }
+      const metadata = chat.groupMetadata;
+      const participants = metadata?.participants?.getModelsArray?.() || metadata?.serialize?.().participants;
+      if (!Array.isArray(participants)) return null;
+      const isMember = participants.some(participant => {
+        const participantId = participant.id;
+        if (ownIds.has(serializeId(participantId))) return true;
+        try { return ownIds.has(serializeId(toPn(participantId))); }
+        catch { return false; }
+      });
+      if (!isMember) return null;
       return {
         id,
         name: chat.formattedTitle || chat.name || 'Grupo sem nome',
-        isGroup: Boolean(chat.groupMetadata) || wid?.isGroup?.() === true,
-        isReadOnly: Boolean(chat.groupMetadata?.announce)
+        isReadOnly: Boolean(metadata.announce)
       };
-    });
+    }));
+    return results.filter(Boolean);
   });
   groups = chats
-    .filter(chat => chat.isGroup && !chat.isReadOnly && typeof chat.id === 'string' && chat.id.endsWith('@g.us'))
+    .filter(chat => !chat.isReadOnly)
     .map(chat => ({ id: chat.id, name: chat.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return groups;
@@ -220,6 +243,15 @@ async function markReady(source) {
   readyInProgress = false;
 }
 client.on('ready', () => { markReady('ready event').catch(error => { logEvent('markReady failed', error); readyInProgress = false; }); });
+let groupRefreshTimer;
+function scheduleGroupRefresh() {
+  clearTimeout(groupRefreshTimer);
+  groupRefreshTimer = setTimeout(() => {
+    if (connection === 'ready') refreshGroups().catch(error => logEvent('group event refresh failed', error));
+  }, 1500);
+}
+client.on('group_join', scheduleGroupRefresh);
+client.on('group_leave', scheduleGroupRefresh);
 client.on('auth_failure', message => { logEvent('auth_failure', message); connection = 'error'; phase = 'auth-failure'; connectionError = message; });
 client.on('disconnected', reason => { logEvent('disconnected', reason); connection = 'disconnected'; phase = 'disconnected'; connectionError = String(reason); groups = []; });
 

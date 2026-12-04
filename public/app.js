@@ -36,6 +36,7 @@ const englishText={
 function applyLanguage(){document.documentElement.lang=language==='en'?'en':'pt-BR';$('language-toggle').dataset.language=language;if(language==='pt'){location.reload();return}for(const [selector,text] of Object.entries(englishText)){const node=document.querySelector(selector);if(!node)continue;if(selector==='.intro h1')node.innerHTML=text;else if(selector==='#message'||selector==='#group-search')node.placeholder=text;else node.textContent=text}$('template-label-text').textContent='Message suggestions';$('template-language-note').textContent='Suggested messages will be sent in Portuguese';$('template-language-note').hidden=false;el.templates.options[0].textContent='Choose a message suggestion';for(let i=0;i<translatedTemplates.length;i++){const option=el.templates.options[i+1];if(option)option.textContent=`Suggestion ${String(i+1).padStart(2,'0')} · ${translatedTemplates[i].split('\n')[0]}`}renderGroups();updateTemplateTranslation();updatePreview();renderHistory(lastHistory)}
 function notice(text){el.notice.hidden=!text;el.notice.textContent=text||'';}
 function renderGroups(){
+  if(ready){const available=new Set(groups.map(g=>g.id));for(const id of selected)if(!available.has(id))selected.delete(id)}
   const scrollTop=el.groups.scrollTop;
   el.groups.replaceChildren();
   const q=el.search.value.trim().toLocaleLowerCase('pt-BR');
