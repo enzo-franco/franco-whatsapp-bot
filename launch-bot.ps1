@@ -17,7 +17,7 @@ if ($running) {
     $state = $null
     try { $state = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/state' -TimeoutSec 3 } catch {}
     $staleCacheError = $state -and $state.connection -eq 'error' -and $state.connectionError -match 'cache'
-    if ($state -and $state.connection -ne 'ready' -and ($updated -or $staleCacheError)) {
+    if ($updated -or $staleCacheError) {
         $running.OwningProcess | Sort-Object -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 2
         $running = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue

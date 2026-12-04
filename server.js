@@ -359,6 +359,12 @@ const server = http.createServer(async (req, res) => {
         await client.logout();
         await initializeClient();
         return json(res, 200, { connection, phase });
+      } catch (error) {
+        connection = 'error';
+        phase = 'manual-disconnect-failed';
+        connectionError = error.message;
+        logEvent('manual WhatsApp disconnect failed', error);
+        throw error;
       } finally {
         disconnecting = false;
       }
