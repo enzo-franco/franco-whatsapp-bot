@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const el = { pill:$('connection-pill'), connection:$('connection-content'), disconnect:$('disconnect-whatsapp'), notice:$('notice'), groups:$('group-list'), count:$('group-count'), refresh:$('refresh-groups'), clearGroups:$('clear-groups'), search:$('group-search'), message:$('message'), countMessage:$('message-count'), templates:$('template-select'), useTemplate:$('use-template'), templateTranslation:$('template-translation'), files:$('files'), fileList:$('file-list'), send:$('send'), sendStatus:$('send-status'), preview:$('preview-text'), previewFiles:$('preview-files'), history:$('history-list') };
+const el = { pill:$('connection-pill'), connection:$('connection-content'), disconnect:$('disconnect-whatsapp'), notice:$('notice'), groups:$('group-list'), filters:$('group-filters'), count:$('group-count'), refresh:$('refresh-groups'), clearGroups:$('clear-groups'), search:$('group-search'), theme:$('theme-toggle'), message:$('message'), countMessage:$('message-count'), templates:$('template-select'), useTemplate:$('use-template'), templateTranslation:$('template-translation'), files:$('files'), fileList:$('file-list'), send:$('send'), sendStatus:$('send-status'), preview:$('preview-text'), previewFiles:$('preview-files'), history:$('history-list') };
 const templates = [
   'Bom dia! Espero que esteja bem.\n\nO senhor gostaria de fazer algum pedido para hoje?\n\nSe precisar, estou à disposição.',
   'Bom dia, tudo bem?\n\nGostaria de saber se o senhor precisa de algum produto hoje.\n\nFico à disposição para ajudar.',
@@ -24,14 +24,58 @@ const translatedTemplates = [
   'Good morning! I hope you are having a good day.\n\nDo you need any products, or would you like to place an order?\n\nIt will be a pleasure to help.',
   'Good morning, how are things?\n\nI would like to know if I can add an order for you today.\n\nI am available if you need anything.'
 ];
-let groups=[], selected=new Set(), ready=false, canDisconnect=false, busy=false,lastHistory=[];
+let groups=[], selected=new Set(), ready=false, canDisconnect=false, busy=false,lastHistory=[], groupFilter='all';
 let language=localStorage.getItem('chatbot-language')||'pt';
+let theme=localStorage.getItem('chatbot-theme')==='dark'?'dark':'light';
+function applyTheme(){document.documentElement.dataset.theme=theme;const label=language==='en'?(theme==='dark'?'Switch to light mode':'Switch to dark mode'):(theme==='dark'?'Ativar modo claro':'Ativar modo escuro');el.theme.setAttribute('aria-label',label);el.theme.title=label;el.theme.setAttribute('aria-pressed',String(theme==='dark'))}
+function groupCategory(name){const upper=name.toUpperCase();return upper.includes('AK4')?'ak4':upper.includes('AK')?'ak':'other'}
+function groupCategoryLabel(category){return language==='en'?({ak4:'AK4',ak:'Other AK',other:'Others'})[category]:({ak4:'AK4',ak:'Outros AK',other:'Outros'})[category]}
 const englishText={
  '#brand-title':'Franco WhatsApp Bot','.intro-detail':'WhatsApp · manual sending','.intro h1':'One message.<br>The right groups.','.intro-copy':'Write your message, attach files, and send when you are ready. You choose who receives it.','.intro-note strong':'Send on your terms.','.intro-note span':'Nothing is sent until you click send.','.connection-panel h2':'Connect WhatsApp','.connection-panel .section-heading p':'Use the number that belongs to the groups you select.','#disconnect-whatsapp':'Disconnect WhatsApp','.controls .panel:nth-child(2) h2':'Choose groups','.controls .panel:nth-child(2) .section-heading p':'Your message will only go to checked groups.','#group-search':'Search groups','#refresh-groups':'Refresh groups','#clear-groups':'Clear selection','.compose-panel h2':'Compose a message','.compose-panel .section-heading p':'Write a message or choose a suggestion. Review it before sending.','label[for="message"]':'Message','#message':'Write your message here…','#use-template':'Use suggestion','.catalog-label[for="file-drop"]':'Files','#file-drop strong':'Click here to paste a PDF','#file-drop span':'Press Ctrl+V or drop the file here','#choose-files':'＋ Choose files','.file-hint':'Up to 10 files, 16 MB total.','#send':'Send to selected groups','.preview-top span':'Preview','#preview-day':'Preview','#preview-text':'Your message will appear here.','.preview-bottom':'Preview of your message and attachments','.history-panel h2':'Send history','footer':'Franco WhatsApp Bot · Running on this computer'
 };
 function applyLanguage(){document.documentElement.lang=language==='en'?'en':'pt-BR';$('language-toggle').dataset.language=language;if(language==='pt'){location.reload();return}for(const [selector,text] of Object.entries(englishText)){const node=document.querySelector(selector);if(!node)continue;if(selector==='.intro h1')node.innerHTML=text;else if(selector==='#message'||selector==='#group-search')node.placeholder=text;else node.textContent=text}$('template-label-text').textContent='Message suggestions';$('template-language-note').textContent='Suggested messages will be sent in Portuguese';$('template-language-note').hidden=false;el.templates.options[0].textContent='Choose a message suggestion';for(let i=0;i<translatedTemplates.length;i++){const option=el.templates.options[i+1];if(option)option.textContent=`Suggestion ${String(i+1).padStart(2,'0')} · ${translatedTemplates[i].split('\n')[0]}`}renderGroups();updateTemplateTranslation();updatePreview();renderHistory(lastHistory)}
 function notice(text){el.notice.hidden=!text;el.notice.textContent=text||'';}
-function renderGroups(){el.groups.replaceChildren();const q=el.search.value.trim().toLocaleLowerCase('pt-BR');const shown=groups.filter(g=>g.name.toLocaleLowerCase('pt-BR').includes(q));if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent=language==='en'?(groups.length?'No groups found.':'No groups available. Refresh the list.'):(groups.length?'Nenhum grupo encontrado.':'Nenhum grupo disponível. Atualize a lista.');el.groups.append(p)}for(const g of shown){const label=document.createElement('label');label.className='group-row';const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(g.id);cb.addEventListener('change',()=>{cb.checked?selected.add(g.id):selected.delete(g.id);renderGroups();updateSend()});const avatar=document.createElement('span');avatar.className='group-avatar';avatar.textContent=g.name.trim()[0]?.toUpperCase()||'G';const name=document.createElement('span');name.className='group-name';name.textContent=g.name;label.append(cb,avatar,name);el.groups.append(label)}el.count.textContent=language==='en'?`${selected.size} group${selected.size===1?'':'s'} selected`:`${selected.size} ${selected.size===1?'grupo selecionado':'grupos selecionados'}`;el.clearGroups.disabled=!selected.size;updateSend()}
+function renderGroups(){
+  const scrollTop=el.groups.scrollTop;
+  el.groups.replaceChildren();
+  const q=el.search.value.trim().toLocaleLowerCase('pt-BR');
+  const matching=groups.filter(g=>g.name.toLocaleLowerCase('pt-BR').includes(q));
+  const counts={all:groups.length,ak4:0,ak:0,other:0};
+  for(const g of groups)counts[groupCategory(g.name)]++;
+  for(const button of el.filters.querySelectorAll('[data-filter]')){
+    const category=button.dataset.filter;
+    button.querySelector('.filter-name').textContent=category==='all'?(language==='en'?'All':'Todos'):groupCategoryLabel(category);
+    button.querySelector('.filter-count').textContent=counts[category];
+    button.classList.toggle('is-active',category===groupFilter);
+    button.setAttribute('aria-pressed',String(category===groupFilter));
+  }
+  el.filters.setAttribute('aria-label',language==='en'?'Filter groups':'Filtrar grupos');
+  el.search.setAttribute('aria-label',language==='en'?'Search groups':'Buscar grupo');
+  const categories=groupFilter==='all'?['ak4','ak','other']:[groupFilter];
+  let shown=0;
+  for(const category of categories){
+    const categoryGroups=matching.filter(g=>groupCategory(g.name)===category);
+    if(!categoryGroups.length)continue;
+    shown+=categoryGroups.length;
+    if(groupFilter==='all'){
+      const heading=document.createElement('div');heading.className='group-category-heading';
+      heading.textContent=`${groupCategoryLabel(category)} · ${categoryGroups.length}`;
+      el.groups.append(heading);
+    }
+    for(const g of categoryGroups){
+      const label=document.createElement('label');label.className='group-row';
+      const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(g.id);
+      cb.addEventListener('change',()=>{cb.checked?selected.add(g.id):selected.delete(g.id);renderGroups()});
+      const avatar=document.createElement('span');avatar.className='group-avatar';avatar.textContent=g.name.trim()[0]?.toUpperCase()||'G';
+      const name=document.createElement('span');name.className='group-name';name.textContent=g.name;
+      label.append(cb,avatar,name);el.groups.append(label);
+    }
+  }
+  if(!shown){const p=document.createElement('p');p.className='empty';p.textContent=language==='en'?(groups.length?'No groups found in this category.':'No groups available. Refresh the list.'):(groups.length?'Nenhum grupo encontrado nesta categoria.':'Nenhum grupo disponível. Atualize a lista.');el.groups.append(p)}
+  el.groups.scrollTop=scrollTop;
+  el.count.textContent=language==='en'?`${selected.size} group${selected.size===1?'':'s'} selected`:`${selected.size} ${selected.size===1?'grupo selecionado':'grupos selecionados'}`;
+  el.clearGroups.disabled=!selected.size;updateSend();
+}
 function updateTemplateTranslation(){const index=Number(el.templates.value);const hasSelection=el.templates.value!==''&&Number.isInteger(index)&&Boolean(translatedTemplates[index]);el.templateTranslation.hidden=language!=='en'||!hasSelection;el.templateTranslation.textContent=hasSelection?`English translation (the message inserted and sent remains in Portuguese): ${translatedTemplates[index]}`:''}
 function updatePreview(){el.preview.textContent=el.message.value||(language==='en'?'Your message will appear here.':'Sua mensagem aparecerá aqui.');el.countMessage.textContent=`${el.message.value.length}/4000`;el.previewFiles.replaceChildren(...[...el.files.files].map(f=>{const s=document.createElement('span');s.textContent=`📎 ${f.name}`;return s}));updateSend()}
 function addFiles(incoming){const current=[...el.files.files];const additions=[...incoming];const merged=[...current,...additions.filter(f=>!current.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified))];const total=merged.reduce((n,f)=>n+f.size,0);if(merged.length>10||total>16*1024*1024){notice('Selecione até 10 arquivos, com no máximo 16 MB no total.');return}const transfer=new DataTransfer();merged.forEach(f=>transfer.items.add(f));el.files.files=transfer.files;notice('');renderFiles();updatePreview()}
@@ -44,4 +88,7 @@ for(let i=0;i<templates.length;i++){const o=document.createElement('option');o.v
 el.templates.addEventListener('change',updateTemplateTranslation);el.useTemplate.addEventListener('click',()=>{if(el.templates.value==='')return;el.message.value=templates[Number(el.templates.value)];updatePreview()});el.clearGroups.addEventListener('click',()=>{selected.clear();renderGroups()});el.disconnect.addEventListener('click',async()=>{if(!ready||!canDisconnect)return;const confirmed=window.confirm(language==='en'?'Disconnect WhatsApp from this computer? You will need to scan a new QR code to connect again.':'Desconectar o WhatsApp deste computador? Será necessário ler um novo QR Code para conectar novamente.');if(!confirmed)return;el.disconnect.disabled=true;try{await api('/api/whatsapp/disconnect',{method:'POST'});await refreshState()}catch(e){notice(e.message);await refreshState()}});el.message.addEventListener('input',updatePreview);$('choose-files').addEventListener('click',()=>el.files.click());el.files.addEventListener('change',()=>{addFiles(el.files.files)});$('file-drop').addEventListener('paste',event=>{const files=[...event.clipboardData.files];if(files.length){event.preventDefault();addFiles(files)}else{event.preventDefault();notice('O conteúdo copiado não contém um arquivo. Copie o PDF e tente colar novamente.')}});for(const eventName of ['dragenter','dragover'])$('file-drop').addEventListener(eventName,event=>{event.preventDefault();$('file-drop').classList.add('is-dragging')});for(const eventName of ['dragleave','drop'])$('file-drop').addEventListener(eventName,event=>{event.preventDefault();$('file-drop').classList.remove('is-dragging')});$('file-drop').addEventListener('drop',event=>addFiles(event.dataTransfer.files));el.search.addEventListener('input',renderGroups);
 el.refresh.addEventListener('click',async()=>{el.refresh.disabled=true;try{groups=(await api('/api/groups/refresh',{method:'POST'})).groups;renderGroups();notice('Lista de grupos atualizada.')}catch(e){notice(e.message)}finally{el.refresh.disabled=false}});
 el.send.addEventListener('click',async()=>{if(!selected.size)return;const files=[...el.files.files];const names=selected.size===1?groups.find(g=>selected.has(g.id))?.name:`${selected.size} grupos`;if(!window.confirm(`Enviar esta mensagem${files.length?' e '+files.length+' arquivo(s)':''} para ${names}?`))return;busy=true;updateSend();el.sendStatus.textContent='Preparando envio…';try{const attachments=await Promise.all(files.map(file=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve({filename:file.name,mimetype:file.type||'application/octet-stream',data:String(reader.result).split(',')[1]});reader.onerror=()=>reject(Error(`Não foi possível ler ${file.name}.`));reader.readAsDataURL(file)})));const result=await api('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:el.message.value,attachments,groupIds:[...selected]})});el.sendStatus.textContent=`Envio concluído: ${result.sent} enviado(s), ${result.failed} falhou(aram).`;el.message.value='';el.files.value='';renderFiles();updatePreview();await refreshState()}catch(e){el.sendStatus.textContent=`Não foi possível enviar: ${e.message}`}finally{busy=false;updateSend()}});
-$('language-toggle').addEventListener('click',()=>{language=language==='pt'?'en':'pt';localStorage.setItem('chatbot-language',language);if(language==='pt'){location.reload();return}applyLanguage()});if(language==='en')applyLanguage();refreshState();setInterval(refreshState,5000);
+$('language-toggle').addEventListener('click',()=>{language=language==='pt'?'en':'pt';localStorage.setItem('chatbot-language',language);if(language==='pt'){location.reload();return}applyLanguage();applyTheme()});if(language==='en')applyLanguage();refreshState();setInterval(refreshState,5000);
+el.theme.addEventListener('click',()=>{theme=theme==='light'?'dark':'light';localStorage.setItem('chatbot-theme',theme);applyTheme()});
+el.filters.addEventListener('click',event=>{const button=event.target.closest('[data-filter]');if(!button||!el.filters.contains(button))return;groupFilter=button.dataset.filter;el.groups.scrollTop=0;renderGroups()});
+applyTheme();
