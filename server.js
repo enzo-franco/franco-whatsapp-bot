@@ -329,7 +329,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (req.method === 'GET' && pathname === '/api/state') {
-      return json(res, 200, { appVersion: APP_VERSION, connection, connectionError, qrDataUrl, groups, settings, history: history.slice(0, 30), timeZone: TIME_ZONE });
+      return json(res, 200, { appVersion: APP_VERSION, features: { whatsappDisconnect: true }, connection, connectionError, qrDataUrl, groups, settings, history: history.slice(0, 30), timeZone: TIME_ZONE });
     }
     if (req.method === 'GET' && pathname === '/api/diagnostics') {
       const page = client.pupPage;
