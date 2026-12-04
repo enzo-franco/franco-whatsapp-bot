@@ -8,6 +8,8 @@ const { WEEKDAYS, DEFAULT_WEEKDAY_MESSAGES, messageForDate } = require('./messag
 
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
+const VERSION_FILE = path.join(ROOT, '.bot-version');
+const APP_VERSION = fs.existsSync(VERSION_FILE) ? fs.readFileSync(VERSION_FILE, 'utf8').trim() : '';
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const LOG_FILE = path.join(DATA_DIR, 'connection.log');
@@ -327,7 +329,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (req.method === 'GET' && pathname === '/api/state') {
-      return json(res, 200, { connection, connectionError, qrDataUrl, groups, settings, history: history.slice(0, 30), timeZone: TIME_ZONE });
+      return json(res, 200, { appVersion: APP_VERSION, connection, connectionError, qrDataUrl, groups, settings, history: history.slice(0, 30), timeZone: TIME_ZONE });
     }
     if (req.method === 'GET' && pathname === '/api/diagnostics') {
       const page = client.pupPage;
