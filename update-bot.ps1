@@ -25,7 +25,12 @@ try {
             $from = Join-Path $source.FullName $name
             if (Test-Path -LiteralPath $from) {
                 if ($name -eq 'package-lock.json' -and (Test-Path -LiteralPath (Join-Path $project $name))) {
-                    $dependenciesChanged = (Get-FileHash -LiteralPath $from).Hash -ne (Get-FileHash -LiteralPath (Join-Path $project $name)).Hash
+                    $hasher = [System.Security.Cryptography.SHA256]::Create()
+                    try {
+                        $sourceHash = [Convert]::ToBase64String($hasher.ComputeHash([IO.File]::ReadAllBytes($from)))
+                        $installedHash = [Convert]::ToBase64String($hasher.ComputeHash([IO.File]::ReadAllBytes((Join-Path $project $name))))
+                        $dependenciesChanged = $sourceHash -ne $installedHash
+                    } finally { $hasher.Dispose() }
                 }
                 Copy-Item -LiteralPath $from -Destination (Join-Path $project $name) -Force
             }
