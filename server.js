@@ -355,6 +355,26 @@ async function continueAfterLoginPageRefresh(firstError) {
   throw new Error('Tempo para conectar o WhatsApp esgotado. Atualize o QR Code e tente novamente.');
 }
 
+async function stopBotBrowser() {
+  // A aba pode perder a conexão com o Puppeteer enquanto o processo do Chrome
+  // continua vivo e mantém a pasta da sessão bloqueada.
+  const browserProcess = client.pupBrowser?.process?.();
+  try { await client.destroy(); }
+  catch (error) { logEvent('browser cleanup failed', error); }
+  if (!browserProcess) return;
+  const isRunning = () => browserProcess.exitCode === null && browserProcess.signalCode === null;
+  const waitForExit = () => isRunning() ? Promise.race([
+    new Promise(resolve => browserProcess.once('exit', resolve)),
+    wait(3000)
+  ]) : Promise.resolve();
+  await waitForExit();
+  if (isRunning()) {
+    logEvent('stopping orphaned WhatsApp browser');
+    browserProcess.kill('SIGKILL');
+    await waitForExit();
+  }
+}
+
 async function initializeClient() {
   for (let attempt = 1; attempt <= INITIALIZATION_ATTEMPTS; attempt++) {
     connection = 'connecting';
@@ -371,8 +391,7 @@ async function initializeClient() {
         error = recoveryError;
       }
       logEvent(`initialize failed (${attempt}/${INITIALIZATION_ATTEMPTS})`, error);
-      try { await client.destroy(); }
-      catch (destroyError) { logEvent('cleanup after initialize failed', destroyError); }
+      await stopBotBrowser();
 
       if (attempt === INITIALIZATION_ATTEMPTS) {
         connection = 'error';
@@ -399,8 +418,7 @@ function recoverWhatsAppSession(error) {
   logEvent('recovering WhatsApp session after send failure', error);
   setTimeout(async () => {
     try {
-      try { await client.destroy(); }
-      catch (destroyError) { logEvent('cleanup during WhatsApp recovery failed', destroyError); }
+      await stopBotBrowser();
       await initializeClient();
     } catch (recoveryError) {
       logEvent('WhatsApp session recovery failed', recoveryError);
