@@ -19,6 +19,7 @@ const LOG_FILE = path.join(DATA_DIR, 'connection.log');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const MAX_FILES = 10;
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const LARGE_MEDIA_THRESHOLD = 12 * 1024 * 1024;
 const DEFAULT_MESSAGE = 'Bom dia! Espero que estejam bem. Gostaria de saber se desejam fazer algum pedido hoje. Fico à disposição para ajudar.';
 const PORT = Number(process.env.PORT || 3000);
 const INITIALIZATION_ATTEMPTS = 3;
@@ -111,6 +112,82 @@ async function receiveUpload(req) {
   if (!size) { fs.rmSync(filePath, { force: true }); throw new Error('O arquivo está vazio.'); }
   uploadedFiles.set(id, { path: filePath, filename, mimetype, size, createdAt: Date.now() });
   return id;
+}
+
+// Pass large documents through Puppeteer in small base64 chunks. Passing the
+// whole document in one page.evaluate call closes the browser control channel.
+const MEDIA_CHUNK_BYTES = 3 * 1024 * 1024;
+
+async function discardStagedMedia(page, key) {
+  try { await page.evaluate(id => window.__francoMediaChunks?.delete(id), key); }
+  catch { /* The page may already have navigated or closed. */ }
+}
+
+async function stageLargeMedia(page, filePath) {
+  const key = crypto.randomUUID();
+  await page.evaluate(id => {
+    window.__francoMediaChunks ||= new Map();
+    window.__francoMediaChunks.set(id, []);
+  }, key);
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, 'r');
+    const { size } = await handle.stat();
+    const buffer = Buffer.allocUnsafe(MEDIA_CHUNK_BYTES);
+    let position = 0;
+    while (position < size) {
+      const length = Math.min(buffer.length, size - position);
+      let filled = 0;
+      while (filled < length) {
+        const { bytesRead } = await handle.read(buffer, filled, length - filled, position + filled);
+        if (!bytesRead) throw new Error('Não foi possível ler o arquivo completo.');
+        filled += bytesRead;
+      }
+      position += length;
+      const chunk = buffer.subarray(0, length).toString('base64');
+      await page.evaluate((id, part) => {
+        const parts = window.__francoMediaChunks?.get(id);
+        if (!parts) throw new Error('Transferência do arquivo interrompida.');
+        parts.push(part);
+      }, key, chunk);
+    }
+    if (!position) throw new Error('O arquivo está vazio.');
+    await page.evaluate(id => {
+      const parts = window.__francoMediaChunks?.get(id);
+      if (!parts) throw new Error('Transferência do arquivo interrompida.');
+      window.__francoMediaChunks.set(id, parts.join(''));
+    }, key);
+    return key;
+  } catch (error) {
+    await discardStagedMedia(page, key);
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
+async function sendLargeMedia(page, groupId, file, caption) {
+  if (!file.stagedKey) file.stagedKey = await stageLargeMedia(page, file.path);
+  const sent = await page.evaluate(async (id, chatId, info, text) => {
+    const data = window.__francoMediaChunks?.get(id);
+    if (typeof data !== 'string') throw new Error('Transferência do arquivo interrompida.');
+    const chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
+    if (!chat) throw new Error('Grupo indisponível para envio.');
+    const media = {
+      mimetype: info.mimetype,
+      filename: info.filename,
+      filesize: info.size,
+      data
+    };
+    return Boolean(await window.WWebJS.sendMessage(chat, '', {
+      media,
+      caption: text,
+      isCaptionByUser: Boolean(text),
+      sendMediaAsDocument: info.mimetype === 'application/pdf',
+      waitUntilMsgSent: true
+    }));
+  }, file.stagedKey, groupId, { filename: file.filename, mimetype: file.mimetype, size: file.size }, caption);
+  if (!sent) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
 }
 
 // Por padrão, deixa o Puppeteer usar o Chromium compatível que ele próprio
@@ -406,7 +483,7 @@ async function initializeClient() {
 }
 
 function isSessionFailure(error) {
-  return /detached Frame|Execution context was destroyed|Target closed|Session closed/i.test(error.message);
+  return /detached Frame|Execution context was destroyed|Target closed|Session closed|Transferência do arquivo interrompida/i.test(error.message);
 }
 
 function recoverWhatsAppSession(error) {
@@ -548,10 +625,13 @@ const server = http.createServer(async (req, res) => {
         return new MessageMedia(item.mimetype, item.data, item.filename);
       });
       for (const file of uploads) {
-        const item = MessageMedia.fromFilePath(file.path);
-        item.filename = file.filename;
-        item.mimetype = file.mimetype;
-        media.push(item);
+        if (file.size > LARGE_MEDIA_THRESHOLD) media.push({ largeFile: file });
+        else {
+          const item = MessageMedia.fromFilePath(file.path);
+          item.filename = file.filename;
+          item.mimetype = file.mimetype;
+          media.push(item);
+        }
       }
       const filenames = [...attachments.map(file => file.filename), ...uploads.map(file => file.filename)];
       sending = true;
@@ -563,8 +643,13 @@ const server = http.createServer(async (req, res) => {
           saveHistory(entry);
           try {
             if (media.length) {
-              for (let i = 0; i < media.length; i++) await client.sendMessage(groupId, media[i], { caption: i === 0 ? message : '', waitUntilMsgSent: true, sendSeen: false });
-              if (message && !media.length) await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
+              for (let i = 0; i < media.length; i++) {
+                if (media[i].largeFile) await sendLargeMedia(client.pupPage, groupId, media[i].largeFile, i === 0 ? message : '');
+                else {
+                  const sent = await client.sendMessage(groupId, media[i], { caption: i === 0 ? message : '', waitUntilMsgSent: true, sendSeen: false });
+                  if (!sent) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
+                }
+              }
             } else await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
             entry.status = 'enviado'; result.sent++;
           } catch (error) {
@@ -580,7 +665,11 @@ const server = http.createServer(async (req, res) => {
           entry.at = new Date().toISOString(); saveHistory(entry);
           if (result.interrupted) break;
         }
-      } finally { sending = false; releaseUploads(uploadIds); }
+      } finally {
+        for (const file of uploads) if (file.stagedKey) await discardStagedMedia(client.pupPage, file.stagedKey);
+        sending = false;
+        releaseUploads(uploadIds);
+      }
       return json(res, 200, result);
     }
     if (req.method === 'PUT' && pathname === '/api/settings') {
