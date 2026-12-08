@@ -1,6 +1,9 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const QRCode = require('qrcode');
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const { TIME_ZONE, localDate, scheduledDate } = require('./scheduler');
@@ -13,6 +16,9 @@ const APP_VERSION = fs.existsSync(VERSION_FILE) ? fs.readFileSync(VERSION_FILE, 
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const LOG_FILE = path.join(DATA_DIR, 'connection.log');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const MAX_FILES = 10;
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 const DEFAULT_MESSAGE = 'Bom dia! Espero que estejam bem. Gostaria de saber se desejam fazer algum pedido hoje. Fico à disposição para ajudar.';
 const PORT = Number(process.env.PORT || 3000);
 const INITIALIZATION_ATTEMPTS = 3;
@@ -21,6 +27,7 @@ const NEW_LOGIN_WAIT_MS = 30 * 60 * 1000;
 const PINNED_WEB_VERSION = '2.3000.1055852612';
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 function logEvent(event, error) {
   const detail = error ? `: ${error.stack || error.message || String(error)}` : '';
@@ -68,6 +75,42 @@ let sending = false;
 let testSending = false;
 let disconnecting = false;
 let readyInProgress = false;
+const uploadedFiles = new Map();
+
+function releaseUploads(ids) {
+  for (const id of ids) {
+    const file = uploadedFiles.get(id);
+    if (!file) continue;
+    uploadedFiles.delete(id);
+    fs.rmSync(file.path, { force: true });
+  }
+}
+
+setInterval(() => {
+  const expired = [...uploadedFiles].filter(([, file]) => Date.now() - file.createdAt > 60 * 60 * 1000).map(([id]) => id);
+  releaseUploads(expired);
+}, 15 * 60 * 1000).unref();
+
+async function receiveUpload(req) {
+  const filename = decodeURIComponent(String(req.headers['x-file-name'] || ''));
+  const mimetype = String(req.headers['x-file-type'] || 'application/octet-stream');
+  if (!filename || filename.length > 180 || /[\\/\0]/.test(filename) || !/^[\w.+-]+\/[\w.+-]+$/.test(mimetype)) throw new Error('Arquivo inválido.');
+  if (Number(req.headers['content-length']) > MAX_UPLOAD_BYTES) throw new Error('O arquivo excede o limite de 100 MB.');
+  const id = crypto.randomUUID();
+  const filePath = path.join(UPLOAD_DIR, id);
+  let size = 0;
+  const limiter = new Transform({
+    transform(chunk, encoding, callback) {
+      size += chunk.length;
+      callback(size > MAX_UPLOAD_BYTES ? new Error('O arquivo excede o limite de 100 MB.') : null, chunk);
+    }
+  });
+  try { await pipeline(req, limiter, fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 })); }
+  catch (error) { fs.rmSync(filePath, { force: true }); throw error; }
+  if (!size) { fs.rmSync(filePath, { force: true }); throw new Error('O arquivo está vazio.'); }
+  uploadedFiles.set(id, { path: filePath, filename, mimetype, size, createdAt: Date.now() });
+  return id;
+}
 
 // Por padrão, deixa o Puppeteer usar o Chromium compatível que ele próprio
 // instalou. O Chrome do sistema pode ser atualizado independentemente e
@@ -419,29 +462,49 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/groups/refresh') {
       return json(res, 200, { groups: await refreshGroups() });
     }
+    if (req.method === 'POST' && pathname === '/api/uploads') {
+      if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado.');
+      return json(res, 200, { id: await receiveUpload(req) });
+    }
+    if (req.method === 'DELETE' && pathname === '/api/uploads') {
+      const input = await bodyJson(req);
+      if (!Array.isArray(input.ids)) throw new Error('Anexos inválidos.');
+      releaseUploads(input.ids);
+      return json(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && pathname === '/api/send') {
       if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado.');
       if (sending || testSending) throw new Error('Já existe um envio em andamento.');
       const input = await bodyJson(req);
       const message = String(input.message || '').trim();
       const attachments = Array.isArray(input.attachments) ? input.attachments : [];
+      const uploadIds = Array.isArray(input.uploadIds) ? input.uploadIds : [];
+      if (new Set(uploadIds).size !== uploadIds.length || uploadIds.some(id => typeof id !== 'string' || !uploadedFiles.has(id))) throw new Error('Anexos inválidos. Anexe os arquivos novamente.');
+      const uploads = uploadIds.map(id => uploadedFiles.get(id));
       const groupIds = input.groupIds;
-      if (!message && !attachments.length) throw new Error('Escreva uma mensagem ou anexe ao menos um arquivo.');
+      if (!message && !attachments.length && !uploads.length) throw new Error('Escreva uma mensagem ou anexe ao menos um arquivo.');
       if (!Array.isArray(groupIds) || !groupIds.length) throw new Error('Selecione pelo menos um grupo.');
       if (new Set(groupIds).size !== groupIds.length || groupIds.some(id => !groups.some(group => group.id === id))) throw new Error('Atualize os grupos e selecione grupos válidos.');
       if (message.length > 4000) throw new Error('A mensagem deve ter no máximo 4.000 caracteres.');
-      const totalBytes = attachments.reduce((sum, item) => sum + Math.ceil(String(item.data || '').length * 3 / 4), 0);
-      if (attachments.length > 10 || totalBytes > 16 * 1024 * 1024) throw new Error('Anexe até 10 arquivos, com no máximo 16 MB no total.');
+      const totalBytes = attachments.reduce((sum, item) => sum + Math.ceil(String(item.data || '').length * 3 / 4), 0) + uploads.reduce((sum, file) => sum + file.size, 0);
+      if (attachments.length + uploads.length > MAX_FILES || totalBytes > MAX_UPLOAD_BYTES) throw new Error('Anexe até 10 arquivos, com no máximo 100 MB no total.');
       const media = attachments.map(item => {
         if (!/^[\w.+-]+\/[\w.+-]+$/.test(item.mimetype || '') || !item.filename || item.filename.length > 180 || /[\\/\0]/.test(item.filename)) throw new Error('Arquivo inválido.');
         return new MessageMedia(item.mimetype, item.data, item.filename);
       });
+      for (const file of uploads) {
+        const item = MessageMedia.fromFilePath(file.path);
+        item.filename = file.filename;
+        item.mimetype = file.mimetype;
+        media.push(item);
+      }
+      const filenames = [...attachments.map(file => file.filename), ...uploads.map(file => file.filename)];
       sending = true;
       const result = { sent: 0, failed: 0 };
       try {
         for (const groupId of groupIds) {
           const group = groups.find(item => item.id === groupId);
-          const entry = { kind: 'manual', date: localDate(new Date()), groupId, groupName: group.name, status: 'iniciando', at: new Date().toISOString(), message: message.slice(0, 300), files: attachments.map(file => file.filename) };
+          const entry = { kind: 'manual', date: localDate(new Date()), groupId, groupName: group.name, status: 'iniciando', at: new Date().toISOString(), message: message.slice(0, 300), files: filenames };
           saveHistory(entry);
           try {
             if (media.length) {
@@ -452,7 +515,7 @@ const server = http.createServer(async (req, res) => {
           } catch (error) { entry.status = 'falhou'; entry.error = error.message; result.failed++; }
           entry.at = new Date().toISOString(); saveHistory(entry);
         }
-      } finally { sending = false; }
+      } finally { sending = false; releaseUploads(uploadIds); }
       return json(res, 200, result);
     }
     if (req.method === 'PUT' && pathname === '/api/settings') {

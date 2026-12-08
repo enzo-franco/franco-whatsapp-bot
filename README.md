@@ -24,7 +24,7 @@ When online, the Desktop shortcut checks GitHub for updates before starting. Clo
 - Clear all selected groups with one click.
 - Disconnect WhatsApp from the panel and scan a fresh QR code to reconnect.
 - Write a custom message or choose one of ten Portuguese suggestions. When the interface is in English, it shows English translations for understanding, while the inserted ready-made message remains in Portuguese.
-- Paste or drag files into the attachment area, or choose them from the computer. Up to 10 files and 16 MB per send.
+- Paste or drag files into the attachment area, or choose them from the computer. Up to 10 files and 100 MB per send.
 - Review the result for each group in the send history.
 - Send only when the user clicks the send button; scheduled sending is disabled.
 - Windows installer creates a Desktop shortcut with the same bot icon used by the website.
@@ -70,7 +70,7 @@ Quando houver internet, o atalho verifica se há atualizações no GitHub antes 
 - Limpar de uma vez a seleção atual de grupos.
 - Desconectar o WhatsApp pelo painel e ler um novo QR Code para conectar novamente.
 - Escrever uma mensagem ou escolher entre dez sugestões em português.
-- Colar ou arrastar arquivos para a área de anexos, ou selecioná-los no computador. Até 10 arquivos e 16 MB por envio.
+- Colar ou arrastar arquivos para a área de anexos, ou selecioná-los no computador. Até 10 arquivos e 100 MB por envio.
 - Consultar o resultado do envio para cada grupo no histórico.
 - Enviar somente quando a pessoa clicar no botão; os envios automáticos estão desativados.
 - Instalador para Windows que cria na Área de Trabalho um atalho com o mesmo ícone do site.
