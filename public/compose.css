@@ -64,6 +64,8 @@
 [data-theme="dark"] .history-status{background:#30474b;color:#c6d9d8}
 [data-theme="dark"] .history-status.enviado{background:#244e3e;color:#a2ecc0}
 [data-theme="dark"] .history-status.falhou{background:#593432;color:#ffc0b8}
+.history-status.incerto{background:#fff0cc;color:#805400}
+[data-theme="dark"] .history-status.incerto{background:#5a4725;color:#ffe09a}
 [data-theme="dark"] .template-translation{background:#3a2b30;color:#f4d8db}
 [data-theme="dark"] .template-language-note{color:#ff8e94}
 @media(max-width:600px){.masthead{height:auto;min-height:70px;padding:12px 0;flex-wrap:wrap}.brand{width:100%}.header-actions{width:100%;justify-content:flex-end}.group-filters{gap:6px}}

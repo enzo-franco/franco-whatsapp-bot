@@ -75,6 +75,7 @@ let sending = false;
 let testSending = false;
 let disconnecting = false;
 let readyInProgress = false;
+let recovering = false;
 const uploadedFiles = new Map();
 
 function releaseUploads(ids) {
@@ -385,6 +386,33 @@ async function initializeClient() {
   }
 }
 
+function isSessionFailure(error) {
+  return /detached Frame|Execution context was destroyed|Target closed|Session closed/i.test(error.message);
+}
+
+function recoverWhatsAppSession(error) {
+  if (recovering) return;
+  recovering = true;
+  connection = 'connecting';
+  phase = 'recovering';
+  connectionError = 'A sessão do WhatsApp foi interrompida. Reconectando automaticamente.';
+  logEvent('recovering WhatsApp session after send failure', error);
+  setTimeout(async () => {
+    try {
+      try { await client.destroy(); }
+      catch (destroyError) { logEvent('cleanup during WhatsApp recovery failed', destroyError); }
+      await initializeClient();
+    } catch (recoveryError) {
+      logEvent('WhatsApp session recovery failed', recoveryError);
+      connection = 'error';
+      phase = 'recovery-failed';
+      connectionError = recoveryError.message;
+    } finally {
+      recovering = false;
+    }
+  }, 200);
+}
+
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -475,6 +503,15 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/send') {
       if (connection !== 'ready') throw new Error('O WhatsApp precisa estar conectado.');
       if (sending || testSending) throw new Error('Já existe um envio em andamento.');
+      try {
+        if (!await client.pupPage.evaluate(() => Boolean(window.WWebJS?.sendMessage))) throw new Error('O WhatsApp ainda está carregando. Aguarde e tente novamente.');
+      } catch (error) {
+        if (isSessionFailure(error)) {
+          recoverWhatsAppSession(error);
+          throw new Error('A sessão do WhatsApp foi interrompida e está reconectando. Confira os envios anteriores antes de tentar novamente.');
+        }
+        throw error;
+      }
       const input = await bodyJson(req);
       const message = String(input.message || '').trim();
       const attachments = Array.isArray(input.attachments) ? input.attachments : [];
@@ -500,7 +537,7 @@ const server = http.createServer(async (req, res) => {
       }
       const filenames = [...attachments.map(file => file.filename), ...uploads.map(file => file.filename)];
       sending = true;
-      const result = { sent: 0, failed: 0 };
+      const result = { sent: 0, failed: 0, uncertain: 0, skipped: 0, interrupted: false };
       try {
         for (const groupId of groupIds) {
           const group = groups.find(item => item.id === groupId);
@@ -512,8 +549,18 @@ const server = http.createServer(async (req, res) => {
               if (message && !media.length) await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
             } else await client.sendMessage(groupId, message, { waitUntilMsgSent: true, sendSeen: false, linkPreview: false });
             entry.status = 'enviado'; result.sent++;
-          } catch (error) { entry.status = 'falhou'; entry.error = error.message; result.failed++; }
+          } catch (error) {
+            entry.error = error.message;
+            if (isSessionFailure(error)) {
+              entry.status = 'incerto'; result.uncertain++;
+              result.interrupted = true;
+              result.skipped = groupIds.length - result.sent - result.failed - result.uncertain;
+              result.error = 'A sessão do WhatsApp foi interrompida. Confira no WhatsApp se o arquivo chegou ao grupo tentado antes de enviar novamente.';
+              recoverWhatsAppSession(error);
+            } else { entry.status = 'falhou'; result.failed++; }
+          }
           entry.at = new Date().toISOString(); saveHistory(entry);
+          if (result.interrupted) break;
         }
       } finally { sending = false; releaseUploads(uploadIds); }
       return json(res, 200, result);
