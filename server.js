@@ -141,6 +141,7 @@ async function refreshGroups() {
     .filter(chat => !chat.isReadOnly)
     .map(chat => ({ id: chat.id, name: chat.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  if (groups.length && connectionError?.startsWith('Falha ao carregar grupos:')) connectionError = null;
   return groups;
 }
 
@@ -230,6 +231,17 @@ client.on('qr', async qr => {
   catch (error) { connectionError = error.message; }
 });
 client.on('authenticated', () => { logEvent('authenticated'); connection = 'connecting'; phase = 'authenticated'; qrDataUrl = null; });
+let emptyGroupRetryTimer;
+function retryEmptyGroups(attempt = 0) {
+  if (attempt >= 3 || connection !== 'ready' || groups.length) return;
+  clearTimeout(emptyGroupRetryTimer);
+  emptyGroupRetryTimer = setTimeout(async () => {
+    if (connection !== 'ready' || groups.length) return;
+    try { await refreshGroups(); }
+    catch (error) { logEvent('group retry failed', error); connectionError = `Falha ao carregar grupos: ${error.message}`; }
+    retryEmptyGroups(attempt + 1);
+  }, [10000, 30000, 60000][attempt]);
+}
 async function markReady(source) {
   if (connection === 'ready' || readyInProgress) return;
   readyInProgress = true;
@@ -241,6 +253,7 @@ async function markReady(source) {
   try { await refreshGroups(); }
   catch (error) { logEvent('refreshGroups failed', error); connectionError = `Falha ao carregar grupos: ${error.message}`; }
   readyInProgress = false;
+  retryEmptyGroups();
 }
 client.on('ready', () => { markReady('ready event').catch(error => { logEvent('markReady failed', error); readyInProgress = false; }); });
 let groupRefreshTimer;
