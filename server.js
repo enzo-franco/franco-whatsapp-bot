@@ -19,7 +19,8 @@ const LOG_FILE = path.join(DATA_DIR, 'connection.log');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const MAX_FILES = 10;
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
-const LARGE_MEDIA_THRESHOLD = 12 * 1024 * 1024;
+const MAX_SINGLE_FILE_BYTES = 20 * 1024 * 1024;
+const LARGE_MEDIA_THRESHOLD = 16 * 1024 * 1024;
 const DEFAULT_MESSAGE = 'Bom dia! Espero que estejam bem. Gostaria de saber se desejam fazer algum pedido hoje. Fico à disposição para ajudar.';
 const PORT = Number(process.env.PORT || 3000);
 const INITIALIZATION_ATTEMPTS = 3;
@@ -97,14 +98,14 @@ async function receiveUpload(req) {
   const filename = decodeURIComponent(String(req.headers['x-file-name'] || ''));
   const mimetype = String(req.headers['x-file-type'] || 'application/octet-stream');
   if (!filename || filename.length > 180 || /[\\/\0]/.test(filename) || !/^[\w.+-]+\/[\w.+-]+$/.test(mimetype)) throw new Error('Arquivo inválido.');
-  if (Number(req.headers['content-length']) > MAX_UPLOAD_BYTES) throw new Error('O arquivo excede o limite de 100 MB.');
+  if (Number(req.headers['content-length']) > MAX_SINGLE_FILE_BYTES) throw new Error('Cada arquivo deve ter no máximo 20 MB. Use uma versão reduzida do PDF.');
   const id = crypto.randomUUID();
   const filePath = path.join(UPLOAD_DIR, id);
   let size = 0;
   const limiter = new Transform({
     transform(chunk, encoding, callback) {
       size += chunk.length;
-      callback(size > MAX_UPLOAD_BYTES ? new Error('O arquivo excede o limite de 100 MB.') : null, chunk);
+      callback(size > MAX_SINGLE_FILE_BYTES ? new Error('Cada arquivo deve ter no máximo 20 MB. Use uma versão reduzida do PDF.') : null, chunk);
     }
   });
   try { await pipeline(req, limiter, fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 })); }
@@ -483,7 +484,7 @@ async function initializeClient() {
 }
 
 function isSessionFailure(error) {
-  return /detached Frame|Execution context was destroyed|Target closed|Session closed|Transferência do arquivo interrompida/i.test(error.message);
+  return /detached Frame|Execution context was destroyed|Target closed|Session closed|Transferência do arquivo interrompida|Runtime\.callFunctionOn timed out/i.test(error.message);
 }
 
 function recoverWhatsAppSession(error) {
@@ -620,6 +621,7 @@ const server = http.createServer(async (req, res) => {
       if (message.length > 4000) throw new Error('A mensagem deve ter no máximo 4.000 caracteres.');
       const totalBytes = attachments.reduce((sum, item) => sum + Math.ceil(String(item.data || '').length * 3 / 4), 0) + uploads.reduce((sum, file) => sum + file.size, 0);
       if (attachments.length + uploads.length > MAX_FILES || totalBytes > MAX_UPLOAD_BYTES) throw new Error('Anexe até 10 arquivos, com no máximo 100 MB no total.');
+      if (attachments.some(item => Math.ceil(String(item.data || '').length * 3 / 4) > MAX_SINGLE_FILE_BYTES) || uploads.some(file => file.size > MAX_SINGLE_FILE_BYTES)) throw new Error('Cada arquivo deve ter no máximo 20 MB. Use uma versão reduzida do PDF.');
       const media = attachments.map(item => {
         if (!/^[\w.+-]+\/[\w.+-]+$/.test(item.mimetype || '') || !item.filename || item.filename.length > 180 || /[\\/\0]/.test(item.filename)) throw new Error('Arquivo inválido.');
         return new MessageMedia(item.mimetype, item.data, item.filename);

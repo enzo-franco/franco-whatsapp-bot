@@ -24,7 +24,7 @@ When online, the Desktop shortcut checks GitHub for updates before starting. Clo
 - Clear all selected groups with one click.
 - Disconnect WhatsApp from the panel and scan a fresh QR code to reconnect.
 - Write a custom message or choose one of ten Portuguese suggestions. When the interface is in English, it shows English translations for understanding, while the inserted ready-made message remains in Portuguese.
-- Paste or drag files into the attachment area, or choose them from the computer. Up to 10 files and 100 MB per send.
+- Paste or drag files into the attachment area, or choose them from the computer. Up to 10 files, 20 MB per file and 100 MB per send. Reduce larger PDFs before attaching them.
 - Review the result for each group in the send history.
 - If the WhatsApp browser session fails during a send, the bot stops the batch, reconnects, and marks the attempted group for verification. It never retries that send automatically.
 - Send only when the user clicks the send button; scheduled sending is disabled.
@@ -71,7 +71,7 @@ Quando houver internet, o atalho verifica se há atualizações no GitHub antes 
 - Limpar de uma vez a seleção atual de grupos.
 - Desconectar o WhatsApp pelo painel e ler um novo QR Code para conectar novamente.
 - Escrever uma mensagem ou escolher entre dez sugestões em português.
-- Colar ou arrastar arquivos para a área de anexos, ou selecioná-los no computador. Até 10 arquivos e 100 MB por envio.
+- Colar ou arrastar arquivos para a área de anexos, ou selecioná-los no computador. Até 10 arquivos, 20 MB por arquivo e 100 MB por envio. Reduza PDFs maiores antes de anexá-los.
 - Consultar o resultado do envio para cada grupo no histórico.
 - Se a sessão do navegador do WhatsApp cair durante um envio, o bot interrompe a sequência, reconecta e marca o grupo tentado para verificação. Ele não repete o envio automaticamente.
 - Enviar somente quando a pessoa clicar no botão; os envios automáticos estão desativados.
