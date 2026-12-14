@@ -69,3 +69,4 @@
 [data-theme="dark"] .template-translation{background:#3a2b30;color:#f4d8db}
 [data-theme="dark"] .template-language-note{color:#ff8e94}
 @media(max-width:600px){.masthead{height:auto;min-height:70px;padding:12px 0;flex-wrap:wrap}.brand{width:100%}.header-actions{width:100%;justify-content:flex-end}.group-filters{gap:6px}}
+.file-status{margin:0 0 12px 46px;color:var(--sea-dark);font-size:12px;font-weight:600;line-height:1.45}.file-status:empty{display:none}@media(max-width:600px){.file-status{margin-left:0}}
